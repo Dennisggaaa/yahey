@@ -115,7 +115,7 @@ class MainActivity : AppCompatActivity() {
         dock.addView(row)
         status = TextView(this).apply { textSize = 11f; setTextColor(muted); setPadding(dp(4),dp(5),dp(4),0); setOnClickListener { openFile() } }
         dock.addView(status)
-        val dp = LinearLayout.LayoutParams(-1,-2); dp.bottomMargin = dp(4); root.addView(dock,dp)
+        val dockParams = LinearLayout.LayoutParams(-1,-2); dockParams.bottomMargin = dp(4); root.addView(dock,dockParams)
         setContentView(root)
     }
 
@@ -140,9 +140,9 @@ class MainActivity : AppCompatActivity() {
             if (reader) "Загрузи .so и опиши задачу обычным языком. ИИ исследует доступный бинарный контекст и подготовит проверяемый патч."
             else "Отдельный чат для общих задач, кода и работы с файлами.")
         val card = LinearLayout(this).apply { orientation = 1; setPadding(dp(14),dp(12),dp(14),dp(12)); background = glass(20) }
-        label(if (fileBytes == null) "БИНАРНЫЙ ФАЙЛ" else "ВЫБРАННЫЙ ФАЙЛ", 10, muted)
-        label(fileName, 14, ink, true)
-        label(fileBytes?.let { elfInfo(it) } ?: "Оригинал не изменяется. Результат будет сохранён отдельным файлом.", 11, muted)
+        card.addView(TextView(this).apply { text = if (fileBytes == null) "БИНАРНЫЙ ФАЙЛ" else "ВЫБРАННЫЙ ФАЙЛ"; textSize = 10f; setTextColor(muted) })
+        card.addView(TextView(this).apply { text = fileName; textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(ink); setPadding(0,dp(4),0,dp(2)) })
+        card.addView(TextView(this).apply { text = fileBytes?.let { elfInfo(it) } ?: "Оригинал не изменяется. Результат будет сохранён отдельным файлом."; textSize = 11f; setTextColor(muted) })
         val cp = LinearLayout.LayoutParams(-1,-2); cp.topMargin = dp(10); body.addView(card,cp)
         val actions = LinearLayout(this).apply { orientation = 0 }
         actions.addView(smallButton(if (fileBytes == null) "Открыть .so" else "Заменить файл") { openFile() },
@@ -297,14 +297,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun parsePlan(raw:String):Pair<String,List<JSONObject>>? = try {
-        val a = raw.indexOf('{'); val b = raw.lastIndexOf('}')
-        if (a < 0 || b <= a) return null
-        val obj = JSONObject(raw.substring(a,b+1))
-        val arr = obj.optJSONArray("patches") ?: JSONArray()
-        require(arr.length() <= 128)
-        Pair(obj.optString("message",raw),(0 until arr.length()).map { arr.getJSONObject(it) })
-    } catch (_:Exception) { null }
+    private fun parsePlan(raw:String):Pair<String,List<JSONObject>>? {
+        return try {
+            val a = raw.indexOf('{'); val b = raw.lastIndexOf('}')
+            if (a < 0 || b <= a) null else {
+                val obj = JSONObject(raw.substring(a,b+1))
+                val arr = obj.optJSONArray("patches") ?: JSONArray()
+                require(arr.length() <= 128)
+                Pair(obj.optString("message",raw),(0 until arr.length()).map { arr.getJSONObject(it) })
+            }
+        } catch (_:Exception) { null }
+    }
 
     private fun bytesHex(s:String):ByteArray {
         val h = s.replace(Regex("[^0-9a-fA-F]"),"")
