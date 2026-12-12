@@ -99,7 +99,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun openFile(tabId: String) {
             runOnUiThread {
                 tab = if (tabId == "agent") "agent" else "reader"
-                openFile()
+                this@MainActivity.openFile()
             }
         }
         @JavascriptInterface fun settings(tabId: String) {
