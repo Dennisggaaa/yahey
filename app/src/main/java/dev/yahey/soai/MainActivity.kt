@@ -71,7 +71,7 @@ class MainActivity : AppCompatActivity() {
         val replacement = input("Replacement bytes, e.g. 01 A1 FF")
         button("Validate and save patched copy") {
             val data = fileBytes
-            val off = try { offset.text.toString().trim().removePrefix("0x").toLong(16).toInt() } catch (_: Exception) { -1 }
+            val off = try { offset.text.toString().trim().removePrefix("0x").removePrefix("0X").toLong(16).let { if (it in 0..Int.MAX_VALUE.toLong()) it.toInt() else -1 } } catch (_: Exception) { -1 }
             val old = hex(expected.text.toString())
             val fresh = hex(replacement.text.toString())
             if (data == null || off < 0 || old == null || fresh == null || old.isEmpty() || old.size != fresh.size ||
@@ -164,8 +164,10 @@ class MainActivity : AppCompatActivity() {
     }
     private fun callApi(p: ApiProfile, messages: JSONArray, context: String): String {
         val anthropic = p.mode == "anthropic"
-        val endpoint = if (anthropic) p.base.trimEnd('/') + "/v1/messages"
-            else if (p.base.endsWith("/chat/completions")) p.base else p.base.trimEnd('/') + "/chat/completions"
+        val cleanBase = p.base.trimEnd('/')
+        val endpoint = if (anthropic) {
+            if (cleanBase.endsWith("/v1")) cleanBase + "/messages" else cleanBase + "/v1/messages"
+        } else if (cleanBase.endsWith("/chat/completions")) cleanBase else cleanBase + "/chat/completions"
         val parsedUrl = URL(endpoint)
         require(parsedUrl.protocol == "https" && parsedUrl.host.isNotBlank() && parsedUrl.userInfo == null) { "Only HTTPS API endpoints are allowed" }
         val c = parsedUrl.openConnection() as HttpURLConnection
@@ -247,20 +249,6 @@ class MainActivity : AppCompatActivity() {
             if (count < 0) break
             total += count
             require(total <= limit) { "File or API response exceeds the configured size limit" }
-            out.write(buffer, 0, count)
-        }
-        return out.toByteArray()
-    }
-
-    private fun readLimited(input: InputStream, limit: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            total += count
-            require(total <= limit) { "Input exceeds size limit" }
             out.write(buffer, 0, count)
         }
         return out.toByteArray()
