@@ -253,8 +253,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun discoverModel(api: Profile):String {
-        val cached = prefs.getString("api.detected_model",null)
-        if (!cached.isNullOrBlank()) return cached
+        // Always query the provider; never reuse a stale placeholder model such as 'gpt'.
         val base = api.base.trimEnd('/')
         val endpoint = if (base.endsWith("/v1")) base + "/models" else base + "/v1/models"
         val u = URL(endpoint)
@@ -266,15 +265,18 @@ class MainActivity : AppCompatActivity() {
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream ?: ByteArrayInputStream(ByteArray(0))
             val raw = readLimited(stream,1024*1024).toString(Charsets.UTF_8)
-            if (code !in 200..299) throw IllegalStateException("Не удалось получить список моделей (HTTP $code): " + raw.take(250))
-            val data = JSONObject(raw).optJSONArray("data") ?: throw IllegalStateException("API не вернул список моделей в /models")
+            if (code !in 200..299) throw IllegalStateException("Не удалось получить модели провайдера (HTTP $code): " + raw.take(250))
+            val data = JSONObject(raw).optJSONArray("data") ?: throw IllegalStateException("Провайдер не вернул список моделей через /models")
             val ids = (0 until data.length()).mapNotNull { data.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotBlank() && id != "null" } }
-            val chosen = ids.firstOrNull() ?: throw IllegalStateException("Провайдер не вернул доступных моделей через /models")
+            if (ids.isEmpty()) throw IllegalStateException("Провайдер не сообщил доступные модели через /models")
+            val preferred = listOf("gpt-4.1","gpt-4o","gpt-4.1-mini","gpt-4o-mini","claude","deepseek-chat","qwen","llama","gemini","mistral")
+            val chosen = ids.firstOrNull { id -> preferred.any { p -> id.contains(p, ignoreCase = true) } }
+                ?: ids.firstOrNull { id -> !id.equals("gpt", true) && !id.equals("chat", true) }
+                ?: throw IllegalStateException("В списке API нет подходящей модели чата")
             prefs.edit().putString("api.detected_model",chosen).apply()
             return chosen
         } finally { c.disconnect() }
     }
-
     private fun sendMessage(input: String) {
         if (busy) return
         val msg = input.trim()
