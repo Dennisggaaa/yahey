@@ -372,30 +372,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun callApi(api:Profile,messages:JSONArray,system:String):String {
-        val anthropic = api.mode == "anthropic"
+        val model = discoverModel(api)
         val base = api.base.trimEnd('/')
-        val endpoint = if (anthropic) { if (base.endsWith("/v1")) base+"/messages" else base+"/v1/messages" }
-            else if (base.endsWith("/chat/completions")) base else base+"/chat/completions"
+        val endpoint = if (base.endsWith("/v1")) base + "/chat/completions" else base + "/v1/chat/completions"
         val u = URL(endpoint)
         require(u.protocol == "https" && u.host.isNotBlank() && u.userInfo == null && u.query == null && u.ref == null)
         val c = u.openConnection() as HttpURLConnection
         c.instanceFollowRedirects = false; c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 60000
-        c.doOutput = true; c.setRequestProperty("Content-Type","application/json")
-        if (api.key.isNotBlank()) c.setRequestProperty(if (anthropic) "x-api-key" else "Authorization",if (anthropic) api.key else "Bearer "+api.key)
-        if (anthropic) c.setRequestProperty("anthropic-version","2023-06-01")
-        val keys = api.headers.keys()
-        while (keys.hasNext()) { val n=keys.next(); val v=api.headers.optString(n)
-            require(n.matches(Regex("[A-Za-z0-9-]{1,64}")) && v.length<=4096 && !v.contains("\\r") && !v.contains("\\n"))
-            require(!n.equals("Host",true) && !n.equals("Content-Length",true) && !n.equals("Connection",true))
-            c.setRequestProperty(n,v)
-        }
+        c.doOutput = true; apiHeaders(c,api)
         val payload = JSONObject()
-        if (anthropic) payload.put("model",api.model).put("max_tokens",4096).put("system",system).put("messages",messages)
-        else {
-            val ms = JSONArray().put(JSONObject().put("role","system").put("content",system))
-            for (i in 0 until messages.length()) ms.put(messages.getJSONObject(i))
-            payload.put("model",api.model).put("messages",ms).put("temperature",0.1)
-        }
+        val ms = JSONArray().put(JSONObject().put("role","system").put("content",system))
+        for (i in 0 until messages.length()) ms.put(messages.getJSONObject(i))
+        payload.put("model",model).put("messages",ms).put("temperature",0.1)
         val body = payload.toString().toByteArray(Charsets.UTF_8)
         require(body.size <= 512*1024) { "API request exceeds 512 KiB. Clear chat or use a smaller file." }
         try {
@@ -405,10 +393,11 @@ class MainActivity : AppCompatActivity() {
             val text=readLimited(stream,1024*1024).toString(Charsets.UTF_8)
             if (code !in 200..299) throw IllegalStateException("HTTP "+code+": "+text.take(400))
             val json=JSONObject(text)
-            return if (anthropic) {
-                val a=json.getJSONArray("content")
-                (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("text") }.joinToString("\n")
-            } else json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
+            val message=json.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+            val content=message.optString("content")
+            if (content.isNotBlank()) return content
+            val refusal=message.optString("refusal")
+            throw IllegalStateException(if(refusal.isNotBlank()) refusal else "API вернул пустой ответ")
         } finally { c.disconnect() }
     }
 
