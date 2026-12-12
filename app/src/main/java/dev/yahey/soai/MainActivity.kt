@@ -11,7 +11,9 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream\nimport java.io.InputStream\nimport java.net.HttpURLConnection
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
@@ -271,5 +273,6 @@ class MainActivity : AppCompatActivity() {
         return b.toString()
     }
     private fun toast(s: String) = runOnUiThread { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
-    companion object { private const val MAX_FILE_BYTES = 32 * 1024 * 1024 }\n    override fun onDestroy() { io.shutdownNow(); super.onDestroy() }
+    companion object { private const val MAX_FILE_BYTES = 32 * 1024 * 1024 }
+    override fun onDestroy() { io.shutdownNow(); super.onDestroy() }
 }
