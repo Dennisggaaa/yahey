@@ -258,6 +258,7 @@ class MainActivity : AppCompatActivity() {
         if (msg.isEmpty()) return
         if (msg.length > 8000) return toast("Сообщение слишком длинное")
         val reader = tab == "reader"
+        val chatId = if (reader) "reader" else "agent"
         val history = if (reader) readerHistory else agentHistory
         val api = profile(if (reader) "reader" else "agent")
         if (api == null) { profileDialog(if (reader) "reader" else "agent"); toast("Сначала настрой API"); return }
@@ -290,7 +291,7 @@ class MainActivity : AppCompatActivity() {
                     busy = false
                     if (reader && pendingPatch != null) jsCall("onNativePatch", pendingName)
                     jsCallRaw("onNativeBusy", "false")
-                    jsCall("onNativeMessage", tab, "assistant", shown)
+                    jsCall("onNativeMessage", chatId, "assistant", shown)
                 }
             } catch (e:Exception) {
                 runOnUiThread {
@@ -298,7 +299,7 @@ class MainActivity : AppCompatActivity() {
                     val errorText = "Ошибка: " + (e.message ?: "request failed")
                     history.put(JSONObject().put("role","assistant").put("content",errorText))
                     jsCallRaw("onNativeBusy", "false")
-                    jsCall("onNativeError", tab, errorText)
+                    jsCall("onNativeError", chatId, errorText)
                 }
             }
         }
@@ -439,5 +440,5 @@ class MainActivity : AppCompatActivity() {
         return (if(b[4].toInt()==2)"ELF64" else "ELF32")+" · "+arch+" · "+(if(le)"little-endian" else "big-endian")+" · "+b.size+" bytes"
     }
     private fun toast(s:String){runOnUiThread{Toast.makeText(this,s,Toast.LENGTH_LONG).show()}}
-    override fun onDestroy(){io.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){io.shutdownNow(); if (::webView.isInitialized) { webView.stopLoading(); webView.destroy() }; super.onDestroy()}
 }
