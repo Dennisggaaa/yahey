@@ -16,7 +16,7 @@ import java.io.File
 class FileManagerActivity : AppCompatActivity() {
     private lateinit var pathLabel: TextView
     private lateinit var listing: LinearLayout
-    private var current = Environment.getExternalStorageDirectory()
+    private val storageRoot = Environment.getExternalStorageDirectory().canonicalFile\n    private var current = storageRoot
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,7 +25,7 @@ class FileManagerActivity : AppCompatActivity() {
         pathLabel = TextView(this).apply { textSize = 12f }
         root.addView(pathLabel)
         val actions = LinearLayout(this).apply { orientation = 0 }
-        actions.addView(Button(this).apply { text = "Up"; setOnClickListener { current.parentFile?.let { current = it; refresh() } } })
+        actions.addView(Button(this).apply { text = "Up"; setOnClickListener { if (current != storageRoot) { current.parentFile?.let { parent -> if (isInsideRoot(parent)) { current = parent; refresh() } } } } })
         actions.addView(Button(this).apply { text = "New file"; setOnClickListener { createFile() } })
         actions.addView(Button(this).apply { text = "New folder"; setOnClickListener { createFolder() } })
         root.addView(actions)
@@ -48,7 +48,7 @@ class FileManagerActivity : AppCompatActivity() {
     private fun refresh() {
         pathLabel.text = current.absolutePath
         listing.removeAllViews()
-        val files = current.listFiles()?.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+        val files = current.listFiles()?.filter { isInsideRoot(it) && !isRestricted(it) }?.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
         if (files == null) { listing.addView(TextView(this).apply { text = "Cannot list this directory (permission denied or inaccessible)." }); return }
         files.forEach { f ->
             val row = LinearLayout(this).apply { orientation = 0; gravity = android.view.Gravity.CENTER_VERTICAL }
@@ -56,7 +56,7 @@ class FileManagerActivity : AppCompatActivity() {
                 text = (if (f.isDirectory) "📁 " else "📄 ") + f.name
                 isAllCaps = false
                 setOnClickListener {
-                    if (f.isDirectory) { current = f; refresh() }
+                    if (f.isDirectory && isInsideRoot(f) && !isRestricted(f)) { current = f.canonicalFile; refresh() }
                     else Toast.makeText(this@FileManagerActivity, "File: " + f.absolutePath + " (" + f.length() + " bytes)", Toast.LENGTH_LONG).show()
                 }
             }
@@ -90,6 +90,18 @@ class FileManagerActivity : AppCompatActivity() {
         if (f.exists()) { toast("Already exists"); return@askName }
         if (!f.mkdir()) toast("Could not create folder") else refresh()
     }
+    private fun isInsideRoot(file: File): Boolean = try {
+        val path = file.canonicalFile.toPath()
+        val root = storageRoot.toPath()
+        path.startsWith(root)
+    } catch (_: Exception) { false }
+
+    private fun isRestricted(file: File): Boolean {
+        val relative = try { storageRoot.toPath().relativize(file.canonicalFile.toPath()).toString().replace('\\\\', '/') } catch (_: Exception) { return true }
+        return relative == "Android/data" || relative.startsWith("Android/data/") ||
+            relative == "Android/obb" || relative.startsWith("Android/obb/")
+    }
+
     private fun safeName(s: String) = s.isNotBlank() && s != "." && s != ".." && !s.contains("/") && !s.contains("\\")
     private fun askName(title: String, done: (String) -> Unit) {
         val edit = EditText(this).apply { hint = "Name" }
