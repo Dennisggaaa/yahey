@@ -105,6 +105,13 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun settings(tabId: String) {
             runOnUiThread { profileDialog(if (tabId == "agent") "agent" else "reader") }
         }
+        @JavascriptInterface fun clearChat(tabId: String) {
+            runOnUiThread {
+                val target = if (tabId == "agent") agentHistory else readerHistory
+                while (target.length() > 0) target.remove(0)
+                if (tabId != "agent") pendingPatch = null
+            }
+        }
         @JavascriptInterface fun savePatch() {
             runOnUiThread { this@MainActivity.savePatch() }
         }
