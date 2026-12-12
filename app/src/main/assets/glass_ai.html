@@ -22,7 +22,7 @@ main{flex:1;min-height:0;position:relative}.view{height:100%;display:none;overfl
 </section>
 <section class="view" id="agent">
 <div class="hero gl"><div class="eyebrow">GENERAL ASSISTANT</div><h1>AI-agent</h1><p>Отдельный чат для кода, анализа файлов, вопросов и повседневных задач. Настройки и история не смешиваются с AI-so-reader.</p></div>
-<div class="actions"><button class="btn light" onclick="Native.openFile('agent')">Прикрепить файл</button><button class="btn light" onclick="Native.settings('agent')">Настроить API</button><button class="btn light" onclick="clearChat('agent')">Очистить</button></div>
+<div class="filecard gl"><div class="fileicon">⌘</div><div class="filemeta"><b id="agentFilename">Файл не выбран</b><small id="agentFileinfo">Прикрепи документ или исходный код</small></div><button class="btn light" onclick="Native.openFile('agent')">Открыть</button></div><div class="actions"><button class="btn light" onclick="Native.settings('agent')">Настроить API</button><button class="btn light" onclick="clearChat('agent')">Очистить чат</button></div>
 <div class="messages" id="agentMessages"></div>
 </section>
 </main>
@@ -38,11 +38,11 @@ function send(){if(busy)return;const input=$('input'),message=input.value.trim()
 function clearChat(t){Native.clearChat(t);history[t]=[];$(t+'Messages').innerHTML='';addBubble(t,'ai',t==='reader'?'Чат очищен. Загрузи .so и опиши задачу.':'Чат очищен. Чем займёмся?');if(t==='reader'){$('patchArea').innerHTML='';patchReady=false}}
 function onNativeMessage(t,role,msg){history[t].push({role,content:msg});addBubble(t,role==='user'?'user':'ai',msg)}
 function onNativeBusy(v){busy=!!v;$('send').disabled=busy;$('send').textContent=busy?'…':'➤';$('status').textContent=busy?'ИИ работает…':'Готов к следующему сообщению'}
-function onNativeFile(t,name,info){attached[t]={name};if(t==='reader'){$('filename').textContent=name;$('fileinfo').textContent=info;$('status').textContent='Файл прикреплён: '+name}else addBubble('agent','ai','Прикреплён файл: '+name+' · '+info)}
+function onNativeFile(t,name,info){attached[t]={name};if(t==='reader'){$('filename').textContent=name;$('fileinfo').textContent=info;$('status').textContent='Файл прикреплён: '+name}else{$('agentFilename').textContent=name;$('agentFileinfo').textContent=info;addBubble('agent','ai','Файл прикреплён: '+name+' · '+info)}}
 function onNativePatchClear(){$('patchArea').innerHTML='';patchReady=false}
 function onNativePatch(name){patchReady=true;$('patchArea').innerHTML='<div class="patch">✓ Патч проверен и применён к копии <b>'+escapeHtml(name)+'</b><br><button class="btn" onclick="Native.savePatch()">Сохранить пропатченный .so</button></div>'}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function onNativeError(t,msg){onNativeMessage(t,'assistant',msg)}
-function onNativeReady(model){$('model').textContent='⚙ '+(model||'Настройки API');switchTab('reader');}
+function onNativeReady(label){$('model').textContent='⚙ Настройки API';switchTab('reader');}
 welcome();
 </script></body></html>
