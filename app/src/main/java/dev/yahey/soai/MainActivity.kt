@@ -256,16 +256,17 @@ class MainActivity : AppCompatActivity() {
         if (busy) return
         val msg = input.trim()
         if (msg.isEmpty()) return
-        if (msg.length > 8000) return toast("Сообщение слишком длинное")
+        if (msg.length > 8000) { jsCallRaw("onNativeBusy", "false"); jsCall("onNativeError", if (tab == "agent") "agent" else "reader", "Сообщение слишком длинное"); return toast("Сообщение слишком длинное") }
         val reader = tab == "reader"
         val chatId = if (reader) "reader" else "agent"
         val history = if (reader) readerHistory else agentHistory
         val api = profile(if (reader) "reader" else "agent")
-        if (api == null) { profileDialog(if (reader) "reader" else "agent"); toast("Сначала настрой API"); return }
-        if (reader && fileBytes == null) return toast("Сначала прикрепи .so или ELF")
+        if (api == null) { jsCallRaw("onNativeBusy", "false"); jsCall("onNativeError", chatId, "Сначала настрой API в кнопке сверху."); profileDialog(if (reader) "reader" else "agent"); toast("Сначала настрой API"); return }
+        if (reader && fileBytes == null) { jsCallRaw("onNativeBusy", "false"); jsCall("onNativeError", chatId, "Сначала прикрепи .so или ELF-файл."); return toast("Сначала прикрепи .so или ELF") }
         while (history.length() >= 40) history.remove(0)
         history.put(JSONObject().put("role","user").put("content",msg))
         busy = true; jsCallRaw("onNativeBusy", "true")
+        if (reader) { pendingPatch = null; jsCall("onNativePatchClear") }
         val context = if (reader) readerContext(fileBytes!!) else ""
         val system = if (reader)
             "You are an ELF shared-library analysis and patch planning assistant. The user is authorized to modify this file. Analyze only supplied bytes and metadata; never invent offsets or bytes. If evidence is insufficient, ask for more data. Return STRICT JSON only: {\"message\":\"answer\",\"patches\":[{\"offset\":\"0x1234\",\"expected\":\"AA BB\",\"replacement\":\"90 90\",\"reason\":\"why\"}]}. Empty patches array unless exact offsets and expected bytes are grounded in supplied context. Expected and replacement lengths must match. Keep patches minimal. " + context
