@@ -266,14 +266,15 @@ class MainActivity : AppCompatActivity() {
             val raw = readLimited(stream,1024*1024).toString(Charsets.UTF_8)
             if (code !in 200..299) throw IllegalStateException("Не удалось получить модели API (HTTP $code): " + raw.take(300))
             val data = JSONObject(raw).optJSONArray("data") ?: throw IllegalStateException("API не вернул список моделей через /models")
-            data.mapNotNull { it as? JSONObject }.let { models ->
+            val models = (0 until data.length()).mapNotNull { data.optJSONObject(it) }
+            run {
                 val textOnly = models.filter { model ->
                     val modes = model.optJSONObject("architecture")?.optJSONArray("output_modalities")
                     modes != null && (0 until modes.length()).any { modes.optString(it).equals("text", true) } &&
                         (0 until modes.length()).none { modes.optString(it).equals("image", true) || modes.optString(it).equals("video", true) }
                 }
                 val candidates = if (textOnly.isNotEmpty()) textOnly else models.filter {
-                    val id = it.optString("id").lowercase(Locale.ROOT)
+                    val id = it.optString("id").lowercase()
                     id.isNotBlank() && !Regex("image|video|audio|tts|whisper|embed|rerank|moderation|transcri").containsMatchIn(id)
                 }
                 val chosen = candidates.firstOrNull { it.optString("id") == "openai/gpt-4o-mini" }
