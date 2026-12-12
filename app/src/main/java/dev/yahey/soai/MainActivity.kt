@@ -75,7 +75,7 @@ class MainActivity : AppCompatActivity() {
             val old = hex(expected.text.toString())
             val fresh = hex(replacement.text.toString())
             if (data == null || off < 0 || old == null || fresh == null || old.isEmpty() || old.size != fresh.size ||
-                off + old.size > data.size || !data.copyOfRange(off, off + old.size).contentEquals(old)) {
+                old.size > data.size || off > data.size - old.size || !data.copyOfRange(off, off + old.size).contentEquals(old)) {
                 toast("Patch validation failed: check offset and expected bytes"); return@button
             }
             val changed = data.copyOf()
@@ -166,8 +166,11 @@ class MainActivity : AppCompatActivity() {
         val anthropic = p.mode == "anthropic"
         val endpoint = if (anthropic) p.base.trimEnd('/') + "/v1/messages"
             else if (p.base.endsWith("/chat/completions")) p.base else p.base.trimEnd('/') + "/chat/completions"
-        val c = URL(endpoint).openConnection() as HttpURLConnection
-        c.requestMethod = "POST"; c.connectTimeout = 20000; c.readTimeout = 60000; c.doOutput = true
+        val parsedUrl = URL(endpoint)
+        require(parsedUrl.protocol == "https" && parsedUrl.host.isNotBlank() && parsedUrl.userInfo == null) { "Only HTTPS API endpoints are allowed" }
+        val c = parsedUrl.openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = false
+        c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 30000; c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
         val it = p.headers.keys()
         while (it.hasNext()) {
@@ -244,6 +247,20 @@ class MainActivity : AppCompatActivity() {
             if (count < 0) break
             total += count
             require(total <= limit) { "File or API response exceeds the configured size limit" }
+            out.write(buffer, 0, count)
+        }
+        return out.toByteArray()
+    }
+
+    private fun readLimited(input: InputStream, limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= limit) { "Input exceeds size limit" }
             out.write(buffer, 0, count)
         }
         return out.toByteArray()
