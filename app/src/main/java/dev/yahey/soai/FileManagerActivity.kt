@@ -16,7 +16,7 @@ import java.io.File
 
 class FileManagerActivity : AppCompatActivity() {
     private val storageRoot: File by lazy { Environment.getExternalStorageDirectory().canonicalFile }
-    private var current: File by lazy { storageRoot }
+    private var current: File = Environment.getExternalStorageDirectory().canonicalFile
     private lateinit var pathLabel: TextView
     private lateinit var listing: LinearLayout
 
