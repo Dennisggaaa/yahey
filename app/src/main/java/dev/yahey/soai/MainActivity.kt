@@ -253,7 +253,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun discoverModel(api: Profile):String {
-        // Always query the provider; never reuse a stale placeholder model such as 'gpt'.
         val base = api.base.trimEnd('/')
         val endpoint = if (base.endsWith("/v1")) base + "/models" else base + "/v1/models"
         val u = URL(endpoint)
@@ -265,16 +264,29 @@ class MainActivity : AppCompatActivity() {
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream ?: ByteArrayInputStream(ByteArray(0))
             val raw = readLimited(stream,1024*1024).toString(Charsets.UTF_8)
-            if (code !in 200..299) throw IllegalStateException("Не удалось получить модели провайдера (HTTP $code): " + raw.take(250))
-            val data = JSONObject(raw).optJSONArray("data") ?: throw IllegalStateException("Провайдер не вернул список моделей через /models")
-            val ids = (0 until data.length()).mapNotNull { data.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotBlank() && id != "null" } }
-            if (ids.isEmpty()) throw IllegalStateException("Провайдер не сообщил доступные модели через /models")
-            val preferred = listOf("gpt-4.1","gpt-4o","gpt-4.1-mini","gpt-4o-mini","claude","deepseek-chat","qwen","llama","gemini","mistral")
-            val chosen = ids.firstOrNull { id -> preferred.any { p -> id.contains(p, ignoreCase = true) } }
-                ?: ids.firstOrNull { id -> !id.equals("gpt", true) && !id.equals("chat", true) }
-                ?: throw IllegalStateException("В списке API нет подходящей модели чата")
-            prefs.edit().putString("api.detected_model",chosen).apply()
-            return chosen
+            if (code !in 200..299) throw IllegalStateException("Не удалось получить модели API (HTTP $code): " + raw.take(300))
+            val data = JSONObject(raw).optJSONArray("data") ?: throw IllegalStateException("API не вернул список моделей через /models")
+            data.mapNotNull { it as? JSONObject }.let { models ->
+                val textOnly = models.filter { model ->
+                    val modes = model.optJSONObject("architecture")?.optJSONArray("output_modalities")
+                    modes != null && (0 until modes.length()).any { modes.optString(it).equals("text", true) } &&
+                        (0 until modes.length()).none { modes.optString(it).equals("image", true) || modes.optString(it).equals("video", true) }
+                }
+                val candidates = if (textOnly.isNotEmpty()) textOnly else models.filter {
+                    val id = it.optString("id").lowercase(Locale.ROOT)
+                    id.isNotBlank() && !Regex("image|video|audio|tts|whisper|embed|rerank|moderation|transcri").containsMatchIn(id)
+                }
+                val chosen = candidates.firstOrNull { it.optString("id") == "openai/gpt-4o-mini" }
+                    ?: candidates.firstOrNull { it.optString("id").contains("gpt-4o-mini", true) }
+                    ?: candidates.firstOrNull { it.optString("id").contains("gpt-4.1-mini", true) }
+                    ?: candidates.firstOrNull { it.optString("id").contains("claude", true) || it.optString("id").contains("deepseek", true) }
+                    ?: candidates.firstOrNull()
+                    ?: throw IllegalStateException("Не найдено ни одной текстовой модели. Проверь доступные модели API.")
+                val id = chosen.optString("id")
+                require(id.isNotBlank()) { "Провайдер вернул модель без ID" }
+                prefs.edit().putString("api.detected_model",id).apply()
+                return id
+            }
         } finally { c.disconnect() }
     }
     private fun sendMessage(input: String) {
@@ -398,7 +410,7 @@ class MainActivity : AppCompatActivity() {
         val payload = JSONObject()
         val ms = JSONArray().put(JSONObject().put("role","system").put("content",system))
         for (i in 0 until messages.length()) ms.put(messages.getJSONObject(i))
-        payload.put("model",model).put("messages",ms).put("temperature",0.1)
+        payload.put("model",model).put("messages",ms).put("temperature",0.1).put("modalities",JSONArray().put("text"))
         val body = payload.toString().toByteArray(Charsets.UTF_8)
         require(body.size <= 512*1024) { "API request exceeds 512 KiB. Clear chat or use a smaller file." }
         try {
@@ -406,7 +418,7 @@ class MainActivity : AppCompatActivity() {
             val code=c.responseCode
             val stream=if (code in 200..299) c.inputStream else c.errorStream ?: ByteArrayInputStream(ByteArray(0))
             val text=readLimited(stream,1024*1024).toString(Charsets.UTF_8)
-            if (code !in 200..299) throw IllegalStateException("HTTP "+code+": "+text.take(400))
+            if (code !in 200..299) throw IllegalStateException("HTTP "+code+": "+text.take(700) + if (code == 402 && (text.contains("image",true) || text.contains("video",true))) "\nПровайдер отклонил выбранную модель как image/video output. Запрос принудительно ограничен text; проверь Base URL и доступные текстовые модели." else "")
             val json=JSONObject(text)
             val message=json.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
             val content=message.optString("content")
