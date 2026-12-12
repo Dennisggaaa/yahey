@@ -80,7 +80,7 @@ class MainActivity : AppCompatActivity() {
                     return !url.startsWith("file:///android_asset/")
                 }
                 override fun onPageFinished(view: WebView, url: String) {
-                    jsCall("onNativeReady", prefs.getString("reader.model", "") ?: "")
+                    jsCall("onNativeReady", "Настройки API")
                 }
             }
             addJavascriptInterface(Bridge(), "Native")
@@ -219,44 +219,58 @@ class MainActivity : AppCompatActivity() {
                 box.addView(this,LinearLayout.LayoutParams(-1,dp(48)))
             }
         }
-        val base = field("API Base URL (HTTPS)",prefs.getString("$id.base","https://api.openai.com/v1") ?: "")
-        val key = field("API key",prefs.getString("$id.key","") ?: "",true)
-        val model = field("Model",prefs.getString("$id.model","") ?: "")
-        val headers = field("Custom headers (JSON)",prefs.getString("$id.headers","{}") ?: "{}")
-        val mode = Spinner(this)
-        mode.adapter = ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("OpenAI-compatible","Anthropic Messages"))
-        mode.setSelection(if (prefs.getString("$id.mode","openai") == "anthropic") 1 else 0)
-        box.addView(mode)
-        val dialog = AlertDialog.Builder(this).setTitle(if (id == "reader") "AI-so-reader API" else "AI-agent API")
-            .setView(ScrollView(this).apply { addView(box) }).setNegativeButton("Закрыть",null).setPositiveButton("Сохранить",null).create()
+        val base = field("Base URL",prefs.getString("api.base","https://api.openai.com/v1") ?: "")
+        val key = field("API Key",prefs.getString("api.key","") ?: "",true)
+        val dialog = AlertDialog.Builder(this).setTitle("Настройки API")
+            .setView(ScrollView(this).apply { addView(box) }).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (!validBase(base.text.toString()) || model.text.isBlank()) { toast("Нужен HTTPS Base URL и модель"); return@setOnClickListener }
-                try {
-                    val h = JSONObject(headers.text.toString()); require(h.length() <= 20)
-                    val it = h.keys()
-                    while (it.hasNext()) {
-                        val n = it.next(); val v = h.optString(n)
-                        require(n.matches(Regex("[A-Za-z0-9-]{1,64}")) && v.length <= 4096 && !v.contains("\\r") && !v.contains("\\n"))
-                        require(!n.equals("Host",true) && !n.equals("Content-Length",true) && !n.equals("Connection",true))
-                    }
-                } catch (_: Exception) { toast("Некорректные custom headers"); return@setOnClickListener }
-                prefs.edit().putString("$id.base",base.text.toString().trimEnd('/'))
-                    .putString("$id.key",key.text.toString()).putString("$id.model",model.text.toString().trim())
-                    .putString("$id.mode",if (mode.selectedItemPosition == 1) "anthropic" else "openai")
-                    .putString("$id.headers",headers.text.toString()).apply()
-                toast("Настройки сохранены"); dialog.dismiss()
+                val normalized = base.text.toString().trim().trimEnd('/')
+                if (!validBase(normalized) || key.text.isNullOrBlank()) {
+                    toast("Укажи HTTPS Base URL и API Key"); return@setOnClickListener
+                }
+                prefs.edit().putString("api.base",normalized).putString("api.key",key.text.toString().trim())
+                    .remove("api.detected_model").apply()
+                toast("Настройки API сохранены"); dialog.dismiss()
             }
         }
         dialog.show()
     }
 
-    private data class Profile(val base:String,val key:String,val model:String,val mode:String,val headers:JSONObject)
-    private fun profile(id:String):Profile? {
-        val b = prefs.getString("$id.base",null) ?: return null
-        val m = prefs.getString("$id.model",null) ?: return null
-        return Profile(b,prefs.getString("$id.key","") ?: "",m,prefs.getString("$id.mode","openai") ?: "openai",
-            JSONObject(prefs.getString("$id.headers","{}") ?: "{}"))
+    private data class Profile(val base:String,val key:String)
+    private fun profile():Profile? {
+        val b = prefs.getString("api.base",null) ?: return null
+        val k = prefs.getString("api.key","") ?: ""
+        if (k.isBlank()) return null
+        return Profile(b,k)
+    }
+
+    private fun apiHeaders(c: HttpURLConnection, api: Profile) {
+        c.setRequestProperty("Content-Type","application/json")
+        c.setRequestProperty("Authorization","Bearer " + api.key)
+    }
+
+    private fun discoverModel(api: Profile):String {
+        val cached = prefs.getString("api.detected_model",null)
+        if (!cached.isNullOrBlank()) return cached
+        val base = api.base.trimEnd('/')
+        val endpoint = if (base.endsWith("/v1")) base + "/models" else base + "/v1/models"
+        val u = URL(endpoint)
+        require(u.protocol == "https" && u.host.isNotBlank() && u.userInfo == null && u.query == null && u.ref == null)
+        val c = u.openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = false; c.requestMethod = "GET"; c.connectTimeout = 15000; c.readTimeout = 30000
+        apiHeaders(c,api)
+        try {
+            val code = c.responseCode
+            val stream = if (code in 200..299) c.inputStream else c.errorStream ?: ByteArrayInputStream(ByteArray(0))
+            val raw = readLimited(stream,1024*1024).toString(Charsets.UTF_8)
+            if (code !in 200..299) throw IllegalStateException("Не удалось получить список моделей (HTTP $code): " + raw.take(250))
+            val data = JSONObject(raw).optJSONArray("data") ?: throw IllegalStateException("API не вернул список моделей в /models")
+            val ids = (0 until data.length()).mapNotNull { data.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotBlank() && id != "null" } }
+            val chosen = ids.firstOrNull() ?: throw IllegalStateException("Провайдер не вернул доступных моделей через /models")
+            prefs.edit().putString("api.detected_model",chosen).apply()
+            return chosen
+        } finally { c.disconnect() }
     }
 
     private fun sendMessage(input: String) {
@@ -267,8 +281,8 @@ class MainActivity : AppCompatActivity() {
         val reader = tab == "reader"
         val chatId = if (reader) "reader" else "agent"
         val history = if (reader) readerHistory else agentHistory
-        val api = profile(if (reader) "reader" else "agent")
-        if (api == null) { jsCallRaw("onNativeBusy", "false"); jsCall("onNativeError", chatId, "Сначала настрой API в кнопке сверху."); profileDialog(if (reader) "reader" else "agent"); toast("Сначала настрой API"); return }
+        val api = profile()
+        if (api == null) { jsCallRaw("onNativeBusy", "false"); jsCall("onNativeError", chatId, "Сначала укажи Base URL и API Key в настройках."); profileDialog(chatId); toast("Настрой Base URL и API Key"); return }
         if (reader && fileBytes == null) { jsCallRaw("onNativeBusy", "false"); jsCall("onNativeError", chatId, "Сначала прикрепи .so или ELF-файл."); return toast("Сначала прикрепи .so или ELF") }
         while (history.length() >= 40) history.remove(0)
         history.put(JSONObject().put("role","user").put("content",msg))
