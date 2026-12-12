@@ -11,7 +11,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
+import java.io.ByteArrayOutputStream\nimport java.io.InputStream\nimport java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
@@ -136,7 +136,7 @@ class MainActivity : AppCompatActivity() {
         body.addView(mode)
         val headers = input("Custom headers as JSON object", prefs.getString(id + ".headers", "{}") ?: "{}")
         button("Save " + id + " profile") {
-            if (!base.text.toString().startsWith("https://") || model.text.isBlank()) { toast("HTTPS Base URL and model are required"); return@button }
+            if (!validBaseUrl(base.text.toString()) || model.text.isBlank()) { toast("Enter a valid HTTPS Base URL without credentials, query, or fragment, and a model"); return@button }
             try { JSONObject(headers.text.toString()) } catch (_: Exception) { toast("Headers must be valid JSON"); return@button }
             prefs.edit().putString(id + ".base", base.text.toString().trimEnd('/'))
                 .putString(id + ".key", key.text.toString()).putString(id + ".model", model.text.toString())
@@ -170,7 +170,13 @@ class MainActivity : AppCompatActivity() {
         c.requestMethod = "POST"; c.connectTimeout = 20000; c.readTimeout = 60000; c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
         val it = p.headers.keys()
-        while (it.hasNext()) { val k = it.next(); c.setRequestProperty(k, p.headers.optString(k)) }
+        while (it.hasNext()) {
+            val k = it.next()
+            val v = p.headers.optString(k)
+            require(k.matches(Regex("[A-Za-z0-9-]{1,64}")) && v.length <= 4096 && !v.contains("\\r") && !v.contains("\\n")) { "Invalid custom header" }
+            require(!k.equals("Host", true) && !k.equals("Content-Length", true) && !k.equals("Connection", true)) { "Restricted custom header: $k" }
+            c.setRequestProperty(k, v)
+        }
         val payload = JSONObject()
         if (anthropic) {
             c.setRequestProperty("x-api-key", p.key); c.setRequestProperty("anthropic-version", "2023-06-01")
@@ -187,7 +193,7 @@ class MainActivity : AppCompatActivity() {
         c.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
         val code = c.responseCode
         val stream = if (code in 200..299) c.inputStream else c.errorStream
-        val raw = stream.bufferedReader().use { it.readText() }; c.disconnect()
+        val raw = try { readLimited(stream, 1024 * 1024).toString(Charsets.UTF_8) } finally { c.disconnect() }
         if (code !in 200..299) throw IllegalStateException("HTTP " + code + ": " + raw.take(400))
         val json = JSONObject(raw)
         return if (anthropic) json.getJSONArray("content").getJSONObject(0).optString("text")
@@ -214,7 +220,7 @@ class MainActivity : AppCompatActivity() {
             try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
             fileUri = uri; fileName = uri.lastPathSegment ?: "selected file"
             io.execute {
-                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                val bytes = contentResolver.openInputStream(uri)?.use { readLimited(it, MAX_FILE_BYTES) }
                 runOnUiThread {
                     fileBytes = bytes
                     if (tab == "reader") showReader() else showAgent()
@@ -223,6 +229,26 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    private fun validBaseUrl(value: String): Boolean = try {
+        val u = URL(value.trim())
+        u.protocol == "https" && u.host.isNotBlank() && u.userInfo == null && u.query == null && u.ref == null &&
+            u.path.length <= 512 && value.length <= 2048
+    } catch (_: Exception) { false }
+
+    private fun readLimited(input: InputStream, limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= limit) { "File or API response exceeds the configured size limit" }
+            out.write(buffer, 0, count)
+        }
+        return out.toByteArray()
+    }
+
     private fun elfInfo(b: ByteArray): String {
         if (b.size < 20 || b[0] != 0x7f.toByte() || b[1] != 0x45.toByte() || b[2] != 0x4c.toByte() || b[3] != 0x46.toByte()) return "Not ELF or truncated. Size: " + b.size
         val cls = if (b[4].toInt() == 2) "ELF64" else "ELF32"
@@ -240,5 +266,5 @@ class MainActivity : AppCompatActivity() {
         return b.toString()
     }
     private fun toast(s: String) = runOnUiThread { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
-    override fun onDestroy() { io.shutdown(); super.onDestroy() }
+    companion object { private const val MAX_FILE_BYTES = 32 * 1024 * 1024 }\n    override fun onDestroy() { io.shutdownNow(); super.onDestroy() }
 }
