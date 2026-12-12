@@ -97,6 +97,7 @@ class MainActivity : AppCompatActivity() {
         info("Chat with your configured model. Attach a file to send its ELF metadata; binary bytes are not uploaded automatically.")
         button("Attach file") { openFile() }
         button("File workspace — browse / create / delete") { startActivity(Intent(this, FileManagerActivity::class.java)) }
+        button("Open selected binary in patch workspace") { showReader() }
         info("Context: " + fileName)
         chat = TextView(this).apply { setTextColor(-1); textSize = 14f; text = historyText() }
         body.addView(chat)
