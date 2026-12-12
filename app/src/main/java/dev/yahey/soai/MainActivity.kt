@@ -10,6 +10,9 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
 import android.widget.*
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -25,6 +28,8 @@ import java.util.concurrent.Executors
 class MainActivity : AppCompatActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var prefs: android.content.SharedPreferences
+    private lateinit var webView: WebView
+    private var pickerTab = "reader"
     private lateinit var root: LinearLayout
     private lateinit var body: LinearLayout
     private lateinit var scroll: ScrollView
@@ -52,7 +57,6 @@ class MainActivity : AppCompatActivity() {
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
         buildUi()
-        render()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -64,59 +68,56 @@ class MainActivity : AppCompatActivity() {
         intArrayOf(Color.rgb(88, 89, 98), Color.rgb(35, 36, 42))).apply { cornerRadius = dp(r).toFloat() }
 
     private fun buildUi() {
-        root = LinearLayout(this).apply {
-            orientation = 1; setPadding(dp(14), dp(10), dp(14), dp(8))
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(248,248,250), Color.rgb(226,227,234), Color.rgb(244,244,248)))
+        webView = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = false
+            settings.allowFileAccess = true
+            settings.allowContentAccess = false
+            settings.allowFileAccessFromFileURLs = false
+            settings.allowUniversalAccessFromFileURLs = false
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                    return !url.startsWith("file:///android_asset/")
+                }
+                override fun onPageFinished(view: WebView, url: String) {
+                    jsCall("onNativeReady", prefs.getString("reader.model", "") ?: "")
+                }
+            }
+            addJavascriptInterface(Bridge(), "Native")
         }
-        val header = LinearLayout(this).apply {
-            orientation = 0; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(15), dp(8), dp(12), dp(8)); background = glass(28)
+        setContentView(webView)
+        webView.loadUrl("file:///android_asset/glass_ai.html")
+    }
+
+    private inner class Bridge {
+        @JavascriptInterface fun send(tabId: String, message: String) {
+            runOnUiThread {
+                tab = if (tabId == "agent") "agent" else "reader"
+                sendMessage(message)
+            }
         }
-        header.addView(TextView(this).apply {
-            text = "✦"; textSize = 22f; gravity = Gravity.CENTER; setTextColor(ink)
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.WHITE, Color.rgb(180,182,193))).apply { shape = GradientDrawable.OVAL }
-        }, LinearLayout.LayoutParams(dp(36), dp(36)))
-        header.addView(TextView(this).apply {
-            text = "Glass AI"; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(ink)
-            setPadding(dp(10),0,0,0)
-        })
-        header.addView(Space(this), LinearLayout.LayoutParams(0,1,1f))
-        header.addView(TextView(this).apply {
-            text = "● READY"; textSize = 11f; setTextColor(Color.rgb(47,157,101))
-            setPadding(dp(10),dp(7),dp(10),dp(7)); background = glass(20)
-        })
-        root.addView(header, LinearLayout.LayoutParams(-1, dp(54)))
-        val tabs = LinearLayout(this).apply { orientation = 0; setPadding(dp(4),dp(4),dp(4),dp(4)); background = glass(26) }
-        tabs.addView(tabButton("AI-so-reader","reader"), LinearLayout.LayoutParams(0,dp(46),1f))
-        tabs.addView(tabButton("AI-agent","agent"), LinearLayout.LayoutParams(0,dp(46),1f))
-        val tp = LinearLayout.LayoutParams(-1,dp(56)); tp.topMargin = dp(12); root.addView(tabs,tp)
-        scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false; setPadding(0,dp(10),0,dp(12)) }
-        body = LinearLayout(this).apply { orientation = 1 }
-        scroll.addView(body)
-        root.addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
-        val dock = LinearLayout(this).apply { orientation = 1; setPadding(dp(8),dp(8),dp(8),dp(8)); background = glass(26) }
-        val row = LinearLayout(this).apply { orientation = 0; gravity = Gravity.CENTER_VERTICAL }
-        row.addView(Button(this).apply {
-            text = "+"; textSize = 23f; setTextColor(ink); background = glass(20); setOnClickListener { openFile() }
-        }, LinearLayout.LayoutParams(dp(46),dp(46)))
-        prompt = EditText(this).apply {
-            hint = "Напиши, что найти или изменить…"; textSize = 14f; setTextColor(ink); setHintTextColor(muted)
-            minLines = 1; maxLines = 4; setPadding(dp(12),dp(8),dp(8),dp(8))
-            background = GradientDrawable().apply { setColor(Color.argb(90,255,255,255)); cornerRadius = dp(18).toFloat() }
-            imeOptions = EditorInfo.IME_ACTION_SEND
-            setOnEditorActionListener { _, a, _ -> if (a == EditorInfo.IME_ACTION_SEND) { sendMessage(); true } else false }
+        @JavascriptInterface fun openFile(tabId: String) {
+            runOnUiThread {
+                tab = if (tabId == "agent") "agent" else "reader"
+                openFile()
+            }
         }
-        val pp = LinearLayout.LayoutParams(0,-2,1f); pp.marginStart = dp(8); row.addView(prompt,pp)
-        send = Button(this).apply {
-            text = "➤"; textSize = 18f; setTextColor(Color.WHITE); background = dark(24); setOnClickListener { sendMessage() }
+        @JavascriptInterface fun settings(tabId: String) {
+            runOnUiThread { profileDialog(if (tabId == "agent") "agent" else "reader") }
         }
-        val sp = LinearLayout.LayoutParams(dp(48),dp(48)); sp.marginStart = dp(8); row.addView(send,sp)
-        dock.addView(row)
-        status = TextView(this).apply { textSize = 11f; setTextColor(muted); setPadding(dp(4),dp(5),dp(4),0); setOnClickListener { openFile() } }
-        dock.addView(status)
-        val dockParams = LinearLayout.LayoutParams(-1,-2); dockParams.bottomMargin = dp(4); root.addView(dock,dockParams)
-        setContentView(root)
+        @JavascriptInterface fun savePatch() {
+            runOnUiThread { this@MainActivity.savePatch() }
+        }
+    }
+
+    private fun jsCall(name: String, vararg values: String) {
+        val args = JSONArray()
+        values.forEach { args.put(it) }
+        webView.post { webView.evaluateJavascript("window." + name + ".apply(null," + args.toString() + ")", null) }
+    }
+
+    private fun jsCallRaw(name: String, rawArgs: String) {
+        webView.post { webView.evaluateJavascript("window." + name + "(" + rawArgs + ")", null) }
     }
 
     private fun tabButton(label: String, id: String) = Button(this).apply {
@@ -251,9 +252,9 @@ class MainActivity : AppCompatActivity() {
             JSONObject(prefs.getString("$id.headers","{}") ?: "{}"))
     }
 
-    private fun sendMessage() {
+    private fun sendMessage(input: String) {
         if (busy) return
-        val msg = prompt.text.toString().trim()
+        val msg = input.trim()
         if (msg.isEmpty()) return
         if (msg.length > 8000) return toast("Сообщение слишком длинное")
         val reader = tab == "reader"
@@ -261,10 +262,9 @@ class MainActivity : AppCompatActivity() {
         val api = profile(if (reader) "reader" else "agent")
         if (api == null) { profileDialog(if (reader) "reader" else "agent"); toast("Сначала настрой API"); return }
         if (reader && fileBytes == null) return toast("Сначала прикрепи .so или ELF")
-        prompt.setText("")
         while (history.length() >= 40) history.remove(0)
         history.put(JSONObject().put("role","user").put("content",msg))
-        busy = true; send.isEnabled = false; render()
+        busy = true; jsCallRaw("onNativeBusy", "true")
         val context = if (reader) readerContext(fileBytes!!) else ""
         val system = if (reader)
             "You are an ELF shared-library analysis and patch planning assistant. The user is authorized to modify this file. Analyze only supplied bytes and metadata; never invent offsets or bytes. If evidence is insufficient, ask for more data. Return STRICT JSON only: {\"message\":\"answer\",\"patches\":[{\"offset\":\"0x1234\",\"expected\":\"AA BB\",\"replacement\":\"90 90\",\"reason\":\"why\"}]}. Empty patches array unless exact offsets and expected bytes are grounded in supplied context. Expected and replacement lengths must match. Keep patches minimal. " + context
@@ -286,12 +286,19 @@ class MainActivity : AppCompatActivity() {
                 }
                 history.put(JSONObject().put("role","assistant").put("content",shown))
                 while (history.length() > 40) history.remove(0)
-                runOnUiThread { busy = false; send.isEnabled = true; render() }
+                runOnUiThread {
+                    busy = false
+                    if (reader && pendingPatch != null) jsCall("onNativePatch", pendingName)
+                    jsCallRaw("onNativeBusy", "false")
+                    jsCall("onNativeMessage", tab, "assistant", shown)
+                }
             } catch (e:Exception) {
                 runOnUiThread {
-                    busy = false; send.isEnabled = true
-                    history.put(JSONObject().put("role","assistant").put("content","Ошибка: " + (e.message ?: "request failed")))
-                    render()
+                    busy = false
+                    val errorText = "Ошибка: " + (e.message ?: "request failed")
+                    history.put(JSONObject().put("role","assistant").put("content",errorText))
+                    jsCallRaw("onNativeBusy", "false")
+                    jsCall("onNativeError", tab, errorText)
                 }
             }
         }
@@ -383,6 +390,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openFile() {
+        pickerTab = tab
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type="*/*"; addCategory(Intent.CATEGORY_OPENABLE) },41)
     }
     private fun savePatch() {
@@ -408,8 +416,11 @@ class MainActivity : AppCompatActivity() {
             io.execute {
                 val dataBytes=try { contentResolver.openInputStream(uri)?.use { readLimited(it,32*1024*1024) } }
                     catch(e:Exception) { null }
-                runOnUiThread { fileBytes=dataBytes; pendingPatch=null; render()
-                    toast(if (dataBytes == null) "Не удалось прочитать файл" else "Загружено "+dataBytes.size+" bytes") }
+                runOnUiThread {
+                    fileBytes=dataBytes; pendingPatch=null
+                    if (dataBytes != null) jsCall("onNativeFile", pickerTab, fileName, elfInfo(dataBytes))
+                    toast(if (dataBytes == null) "Не удалось прочитать файл" else "Загружено "+dataBytes.size+" bytes")
+                }
             }
         }
     }
