@@ -91,8 +91,8 @@ class FileManagerActivity : AppCompatActivity() {
         if (!isInsideRoot(current) || isRestricted(current)) current = storageRoot
         pathLabel.text = current.absolutePath
         listing.removeAllViews()
-        val files = current.listFiles()?.filter { isInsideRoot(it) && !isRestricted(it) }
-            ?.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+        val files = current.listFiles()?.asSequence()?.filter { isInsideRoot(it) && !isRestricted(it) }
+            ?.take(500)?.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))?.toList()
         if (files == null) {
             listing.addView(TextView(this).apply { text = "Cannot list this folder (permission denied)." })
             return
