@@ -225,14 +225,14 @@ class MainActivity : AppCompatActivity() {
             try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
             fileUri = uri; fileName = uri.lastPathSegment ?: "selected file"
             io.execute {
-                val bytes = contentResolver.openInputStream(uri)?.use { readLimited(it, MAX_FILE_BYTES) }
+                val bytes = try { contentResolver.openInputStream(uri)?.use { readLimited(it, MAX_FILE_BYTES) } }
+                    catch (e: Exception) { runOnUiThread { toast("File read failed: " + e.message) }; null }
                 runOnUiThread {
                     fileBytes = bytes
                     if (tab == "reader") showReader() else showAgent()
                     toast(if (bytes == null) "Unable to read file" else "Loaded " + fileName + " (" + bytes.size + " bytes)")
                 }
-            }
-        }
+            }        }
     }
     private fun validBaseUrl(value: String): Boolean = try {
         val u = URL(value.trim())
