@@ -39,6 +39,8 @@ class MainActivity : AppCompatActivity() {
     private var tab = "reader"
     private var fileName = "Файл не выбран"
     private var fileBytes: ByteArray? = null
+    private var agentFileBytes: ByteArray? = null
+    private var agentFileName = "Файл не выбран"
     private var pendingPatch: ByteArray? = null
     private var pendingName = "patched-library.so"
     private var busy = false
@@ -288,7 +290,7 @@ class MainActivity : AppCompatActivity() {
         history.put(JSONObject().put("role","user").put("content",msg))
         busy = true; jsCallRaw("onNativeBusy", "true")
         if (reader) { pendingPatch = null; jsCall("onNativePatchClear") }
-        val context = if (reader) readerContext(fileBytes!!) else ""
+        val context = if (reader) readerContext(fileBytes!!) else agentContext()
         val system = if (reader)
             "You are an ELF shared-library analysis and patch planning assistant. The user is authorized to modify this file. Analyze only supplied bytes and metadata; never invent offsets or bytes. If evidence is insufficient, ask for more data. Return STRICT JSON only: {\"message\":\"answer\",\"patches\":[{\"offset\":\"0x1234\",\"expected\":\"AA BB\",\"replacement\":\"90 90\",\"reason\":\"why\"}]}. Empty patches array unless exact offsets and expected bytes are grounded in supplied context. Expected and replacement lengths must match. Keep patches minimal. " + context
         else "You are a helpful AI-agent. Answer in the user's language."
@@ -371,6 +373,17 @@ class MainActivity : AppCompatActivity() {
             strings.joinToString("\n") + "\nFirst 2048 bytes hex: " + head + full
     }
 
+    private fun agentContext():String {
+        val bytes = agentFileBytes ?: return ""
+        val name = agentFileName
+        val preview = if (bytes.size <= 96*1024) {
+            val text = bytes.toString(Charsets.UTF_8)
+            if (text.count { it == '\uFFFD' } < maxOf(2,text.length/100)) "\nAttachment text:\n" + text.take(60000)
+            else "\nAttachment base64:\n" + android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP)
+        } else "\nAttachment preview (first 4096 bytes, base64):\n" + android.util.Base64.encodeToString(bytes.copyOfRange(0,minOf(bytes.size,4096)),android.util.Base64.NO_WRAP)
+        return "\nUser attached file: " + name + " (" + bytes.size + " bytes)." + preview
+    }
+
     private fun callApi(api:Profile,messages:JSONArray,system:String):String {
         val model = discoverModel(api)
         val base = api.base.trimEnd('/')
@@ -429,8 +442,9 @@ class MainActivity : AppCompatActivity() {
                 val dataBytes=try { contentResolver.openInputStream(uri)?.use { readLimited(it,32*1024*1024) } }
                     catch(e:Exception) { null }
                 runOnUiThread {
-                    fileBytes=dataBytes; pendingPatch=null
-                    if (dataBytes != null) jsCall("onNativeFile", pickerTab, fileName, elfInfo(dataBytes))
+                    if (pickerTab == "reader") { fileBytes=dataBytes; fileName=uri.lastPathSegment ?: "library.so"; pendingPatch=null }
+                    else { agentFileBytes=dataBytes; agentFileName=uri.lastPathSegment ?: "attachment" }
+                    if (dataBytes != null) jsCall("onNativeFile", pickerTab, if (pickerTab == "reader") fileName else agentFileName, if (pickerTab == "reader") elfInfo(dataBytes) else dataBytes.size.toString() + " bytes")
                     toast(if (dataBytes == null) "Не удалось прочитать файл" else "Загружено "+dataBytes.size+" bytes")
                 }
             }
